@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LaserTVRemote 交互仿真沙盒 (空中对准 · 单点点击 · 定点滑动 · 三重无感校准)</title>
+<style>
+  :root {
+    --bg: #0B0F19;
+    --panel: #111827;
+    --border: #1E293B;
+    --text: #F8FAFC;
+    --mute: #94A3B8;
+    --teal: #00F5D4;
+    --teal-dark: #0D9488;
+    --blue: #38BDF8;
+    --amber: #F59E0B;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: 18px;
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    gap: 18px;
+    min-height: 100vh;
+  }
+  .tv-container {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .tv-bezel {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: radial-gradient(circle at 50% 18%, #1E293B, #090D16 82%);
+    border: 4px solid #334155;
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 20px 60px rgba(0, 245, 212, 0.08);
+    user-select: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .tv-bezel.edge-pushed {
+    border-color: var(--amber);
+    box-shadow: 0 0 28px rgba(245, 158, 11, 0.35);
+  }
+  .tv-ui-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 28px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .tv-search-bar {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.16);
+    padding: 7px 16px;
+    border-radius: 999px;
+    font-size: 13px;
+    color: #CBD5E1;
+  }
+  .carousel-viewport {
+    overflow: hidden;
+    padding: 12px 28px;
+  }
+  .carousel-label {
+    font-size: 12px;
+    color: var(--mute);
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .tv-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .tv-card {
+    background: rgba(30, 41, 59, 0.78);
+    border: 1.5px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    padding: 14px;
+    height: 106px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+  .tv-card.hovered, .tv-search-bar.hovered, .tv-player-bar.hovered {
+    border-color: var(--teal);
+    background: rgba(13, 148, 136, 0.24);
+  }
+  .tv-card.clicked {
+    background: rgba(0, 245, 212, 0.42);
+    border-color: #FFFFFF;
+    transform: scale(0.97);
+  }
+  .tv-card-title { font-weight: 600; font-size: 14px; }
+  .tv-card-tag { font-size: 11px; color: var(--teal); font-family: monospace; }
+
+  /* Bottom Video Player Seekbar Zone (Demonstrates Point-then-Slide at specific coordinate!) */
+  .tv-player-bar {
+    margin: 0 28px 18px;
+    padding: 14px 20px;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1.5px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .player-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    color: #E2E8F0;
+  }
+  .seekbar-track {
+    width: 100%;
+    height: 10px;
+    background: #334155;
+    border-radius: 999px;
+    position: relative;
+    overflow: hidden;
+  }
+  .seekbar-fill {
+    height: 100%;
+    width: 35%;
+    background: linear-gradient(90deg, var(--teal-dark), var(--teal));
+    border-radius: 999px;
+    transition: width 0.08s linear;
+  }
+
+  #laserCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 20;
+  }
+  .phone-sidebar {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .aim-pad {
+    background: #090D16;
+    border: 1.5px dashed #334155;
+    border-radius: 14px;
+    padding: 12px;
+    height: 115px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    cursor: move;
+    position: relative;
+    text-align: center;
+  }
+  .aim-pad:hover { border-color: var(--teal); }
+  .phone-touchpad {
+    flex: 1;
+    min-height: 235px;
+    background: linear-gradient(180deg, #090D16, #0F172A);
+    border: 2px solid #1E293B;
+    border-radius: 22px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    overflow: hidden;
+    touch-action: none;
+  }
+  .phone-touchpad.locked {
+    border-color: var(--blue);
+    box-shadow: 0 0 25px rgba(56, 189, 248, 0.25);
+  }
+  .touch-guide {
+    width: 136px;
+    height: 136px;
+    border-radius: 50%;
+    border: 2px solid var(--teal);
+    background: rgba(0, 245, 212, 0.07);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 12.5px;
+    color: var(--teal);
+    text-align: center;
+    padding: 12px;
+    pointer-events: none;
+    line-height: 1.45;
+    transition: transform 0.12s ease, border-color 0.12s ease;
+  }
+  .phone-touchpad.locked .touch-guide {
+    transform: scale(1.08);
+    border-color: var(--blue);
+    color: var(--blue);
+    background: rgba(56, 189, 248, 0.15);
+  }
+  .calib-box {
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid #1E293B;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: #CBD5E1;
+  }
+  .btn-row {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  button {
+    background: #1E293B;
+    color: var(--text);
+    border: 1px solid #334155;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  button:hover { border-color: var(--teal); }
+  button.primary { background: var(--teal-dark); border-color: var(--teal); }
+  .telemetry {
+    font-family: monospace;
+    font-size: 12px;
+    color: var(--mute);
+    background: #090D16;
+    padding: 10px 12px;
+    border-radius: 8px;
+    line-height: 1.5;
+  }
+  @media (max-width: 960px) {
+    body { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="tv-container">
+  <div class="tv-bezel" id="tvScreen">
+    <div class="tv-ui-header">
+      <div>
+        <strong style="font-size:17px;">LaserTV OS · 指向即所控 (对准后单点=点击 / 滑动=定点滑动)</strong>
+        <div style="font-size:12px;color:#5EEAD4;margin-top:2px;" id="tvActionLog">移动手腕将激光点对准任意卡片或下方进度条，在手机触控板单点或滑动</div>
+      </div>
+      <div class="tv-search-bar" data-clickable="true" data-zone="search" data-title="全局搜索框">🔍 搜索影片 (对准后单点唤起键盘)</div>
+    </div>
+
+    <div class="carousel-viewport">
+      <div class="carousel-label">
+        <span>🎬 热门4K海报墙（激光对准此区域后，在手机屏幕左右/上下滑动即可在该坐标处推动海报墙）</span>
+        <span id="carouselOffsetLabel">海报墙偏移: 0 px</span>
+      </div>
+      <div class="tv-grid" id="tvPosterGrid">
+        <div class="tv-card" data-clickable="true" data-zone="poster" data-title="星际穿越 (4K HDR)">
+          <span class="tv-card-tag">IMAX 4K · 9.4</span>
+          <div class="tv-card-title">星际穿越 Interstellar</div>
+        </div>
+        <div class="tv-card" data-clickable="true" data-zone="poster" data-title="沙丘 2 (杜比全景声)">
+          <span class="tv-card-tag">DOLBY ATMOS</span>
+          <div class="tv-card-title">沙丘 2 Dune: Part Two</div>
+        </div>
+        <div class="tv-card" data-clickable="true" data-zone="poster" data-title="奥本海默 (IMAX)">
+          <span class="tv-card-tag">BIOGRAPHY · 4K</span>
+          <div class="tv-card-title">奥本海默 Oppenheimer</div>
+        </div>
+        <div class="tv-card" data-clickable="true" data-zone="poster" data-title="赛博朋克：边缘行者">
+          <span class="tv-card-tag">ANIME · 120Hz</span>
+          <div class="tv-card-title">边缘行者 Edgerunners</div>
+        </div>
+        <div class="tv-card" data-clickable="true" data-zone="poster" data-title="蜘蛛侠：纵横宇宙">
+          <span class="tv-card-tag">HDR10+ · 4K</span>
+          <div class="tv-card-title">蜘蛛侠：纵横宇宙</div>
+        </div>
+        <div class="tv-card" data-clickable="true" data-zone="poster" data-title="双城之战 第二季">
+          <span class="tv-card-tag">ARCANE · 4K</span>
+          <div class="tv-card-title">双城之战 Arcane S2</div>
+        </div>
+        <div class="tv-card" data-clickable="true" data-zone="poster" data-title="黑暗骑士 The Dark Knight">
+          <span class="tv-card-tag">4K REMUX</span>
+          <div class="tv-card-title">蝙蝠侠：黑暗骑士</div>
+        </div>
+        <div class="tv-card" data-clickable="true" data-zone="poster" data-title="哔哩哔哩 TV 版">
+          <span class="tv-card-tag">APP · 弹幕大屏</span>
+          <div class="tv-card-title">云视听小电视</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tv-player-bar" id="playerBar" data-clickable="true" data-zone="player" data-title="视频播放进度条">
+      <div class="player-top">
+        <span id="playerStatusText">▶ 正在播放：《星际穿越》 4K HDR (对准此进度条后：单点=暂停/播放，左右滑动屏幕=从所指位置快进/快退)</span>
+        <span id="playerTimeText" style="font-family:monospace;color:var(--teal);">00:58:12 / 02:49:00 (35%)</span>
+      </div>
+      <div class="seekbar-track">
+        <div class="seekbar-fill" id="seekbarFill"></div>
+      </div>
+    </div>
+
+    <canvas id="laserCanvas"></canvas>
+  </div>
+
+  <div class="telemetry" id="telemetryBox">
+    [状态] 自由指向中 | 瞄准坐标: (960, 540) | 触控锚点锁定: 未锁定 | 校准状态: 正常
+  </div>
+</div>
+
+<div class="phone-sidebar">
+  <div>
+    <h2 style="font-size:16px;">1. 模拟手腕隔空指向 (自由移动无需按屏)</h2>
+    <p style="font-size:12px;color:var(--mute);margin-top:2px;">在下方虚线框内直接晃动鼠标（或点“启用真机陀螺仪”），激光点即随手腕实时移动：</p>
+  </div>
+
+  <div class="aim-pad" id="wristAimPad">
+    <strong style="color:var(--teal);font-size:13px;">👋 隔空手腕姿态感应区 (无需按键)</strong>
+    <span style="font-size:12px;color:var(--mute);margin-top:4px;">鼠标移入此处晃动 = 手腕端着手机对准电视<br>(把光标推到电视四边外侧即可触发“边缘推挤自动校准”)</span>
+  </div>
+
+  <div>
+    <h2 style="font-size:16px;">2. 手机全屏盲操触控板 (对准后在此操作)</h2>
+    <p style="font-size:12px;color:var(--mute);margin-top:2px;">手指接触瞬间自动锁定电视上的瞄准坐标：<strong>单点 = 点击该处</strong>；<strong>滑动 = 以该坐标为起点滑动</strong>。</p>
+  </div>
+
+  <div class="phone-touchpad" id="phoneTouchpad">
+    <div class="touch-guide" id="touchGuideText">
+      <strong>全屏触控板</strong><br>
+      ① 单点 = 点击瞄准点<br>
+      ② 滑动 = 在瞄准点滑动
+    </div>
+  </div>
+
+  <div class="btn-row">
+    <button class="primary" id="btnCalibrateCenter">🎯 一键居中校准</button>
+    <button id="btnInjectDrift">⚠️ 模拟陀螺仪歪斜漂移</button>
+  </div>
+  <div class="btn-row">
+    <button id="btnSimulateTable">🛋️ 模拟放茶几再拿起(自动归零)</button>
+    <button id="btnGyro">📱 启用真机陀螺仪</button>
+  </div>
+
+  <div class="calib-box">
+    <strong style="color:var(--teal);">💡 三重无感校准方案（解决陀螺仪用久了手歪的问题）：</strong><br>
+    1. <strong>边缘推挤校准</strong>：当发现手歪了，直接把激光点往电视边框外侧多推一点，算法在边缘阻挡处自动吃掉多余偏角，拉回来就正了。<br>
+    2. <strong>放平休眠、拿起归零</strong>：手机放茶几静止 2.5 秒自动隐藏光标，再次拿起瞬间以当前朝向自动重置为屏幕正中心。<br>
+    3. <strong>一键瞬时居中</strong>：自然指向电视正中，轻按底部校准键即可。
+  </div>
+</div>
+
+<script>
+// 1. One Euro Filter
+class LowPassFilter {
+  constructor() { this.initialized = false; this.raw = 0; this.hat = 0; }
+  filter(val, alpha) {
+    this.raw = val;
+    if (!this.initialized) { this.hat = val; this.initialized = true; return val; }
+    const a = Math.min(1, Math.max(0, alpha));
+    this.hat = a * val + (1 - a) * this.hat;
+    return this.hat;
+  }
+}
+
+class OneEuroFilter {
+  constructor(minCutoff = 1.25, beta = 0.05, dCutoff = 1.0) {
+    this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff;
+    this.xFilter = new LowPassFilter(); this.dxFilter = new LowPassFilter();
+    this.lastTimeMs = -1;
+  }
+  filter(value, timestampMs) {
+    if (this.lastTimeMs < 0 || timestampMs <= this.lastTimeMs) {
+      this.lastTimeMs = timestampMs;
+      this.dxFilter.filter(0, 1);
+      return this.xFilter.filter(value, 1);
+    }
+    const dt = (timestampMs - this.lastTimeMs) / 1000;
+    this.lastTimeMs = timestampMs;
+    const rate = Math.min(500, Math.max(10, 1 / dt));
+    const prevRaw = this.xFilter.initialized ? this.xFilter.raw : value;
+    const dx = (value - prevRaw) * rate;
+    const edx = this.dxFilter.filter(dx, this.alpha(rate, this.dCutoff));
+    const cutoff = this.minCutoff + this.beta * Math.abs(edx);
+    return this.xFilter.filter(value, this.alpha(rate, cutoff));
+  }
+  alpha(rate, cutoff) {
+    const te = 1 / rate;
+    const tau = 1 / (2 * Math.PI * cutoff);
+    return 1 / (1 + tau / te);
+  }
+}
+
+const tvScreen = document.getElementById('tvScreen');
+const canvas = document.getElementById('laserCanvas');
+const ctx = canvas.getContext('2d');
+const wristAimPad = document.getElementById('wristAimPad');
+const phoneTouchpad = document.getElementById('phoneTouchpad');
+const touchGuideText = document.getElementById('touchGuideText');
+const tvActionLog = document.getElementById('tvActionLog');
+const telemetryBox = document.getElementById('telemetryBox');
+const tvPosterGrid = document.getElementById('tvPosterGrid');
+const seekbarFill = document.getElementById('seekbarFill');
+const playerTimeText = document.getElementById('playerTimeText');
+const playerStatusText = document.getElementById('playerStatusText');
+
+const filterX = new OneEuroFilter(1.25, 0.05);
+const filterY = new OneEuroFilter(1.25, 0.05);
+
+// Normalized [0..1] TV coordinates
+let cursorX = 0.5, cursorY = 0.5;
+let filteredX = 0.5, filteredY = 0.5;
+// Simulated gyro offset drift (to demonstrate how Edge-Push and One-Key Recenter eliminate it)
+let driftOffsetX = 0.0, driftOffsetY = 0.0;
+
+// Touch Anchor Lock State ("Aim with Wrist -> Touch locks anchor -> Tap or Slide at Anchor")
+let isAnchorLocked = false;
+let anchorNormX = 0.5, anchorNormY = 0.5;
+let swipeTargetNormX = 0.5, swipeTargetNormY = 0.5;
+let isSwipingFromAnchor = false;
+
+let padDownX = 0, padDownY = 0, padDownTime = 0;
+let lastWristX = null, lastWristY = null;
+
+// Interactive TV UI State
+let carouselOffsetPx = 0;
+let videoProgressPct = 35;
+let videoPlaying = true;
+let lastHoveredEl = null;
+let magnetRect = null;
+let trail = [];
+let ripples = [];
+let swipeArrows = [];
+
+function resizeCanvas() {
+  canvas.width = tvScreen.clientWidth;
+  canvas.height = tvScreen.clientHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// 1. Free-Space Wrist Aiming Simulation (No button press required)
+wristAimPad.addEventListener('pointermove', (e) => {
+  if (isAnchorLocked) return; // Anchor is locked while thumb is on the touchpad!
+  const rect = wristAimPad.getBoundingClientRect();
+  const relX = (e.clientX - rect.left) / rect.width;
+  const relY = (e.clientY - rect.top) / rect.height;
+
+  if (lastWristX !== null) {
+    const dWristX = (relX - lastWristX) * 1.45;
+    const dWristY = (relY - lastWristY) * 1.45;
+
+    let unclampedX = cursorX + dWristX;
+    let unclampedY = cursorY + dWristY;
+
+    // Mechanism 1: Edge-Push Auto-Calibration!
+    // If the user pushes the laser against the TV bezel (<0 or >1), the screen border clamps the cursor
+    // and automatically cancels out any accumulated driftOffsetX / driftOffsetY!
+    let pushedEdge = false;
+    if (unclampedX < 0.0 || unclampedX > 1.0) {
+      pushedEdge = true;
+      driftOffsetX *= 0.65;
+    }
+    if (unclampedY < 0.0 || unclampedY > 1.0) {
+      pushedEdge = true;
+      driftOffsetY *= 0.65;
+    }
+    if (pushedEdge) {
+      tvScreen.classList.add('edge-pushed');
+      tvActionLog.textContent = '✨ 触发【边缘推挤自动校准】：光标抵住电视边框，已自动吸收手腕累积偏角！';
+      setTimeout(() => tvScreen.classList.remove('edge-pushed'), 260);
+    }
+
+    cursorX = Math.min(0.98, Math.max(0.02, unclampedX));
+    cursorY = Math.min(0.96, Math.max(0.04, unclampedY));
+  }
+  lastWristX = relX;
+  lastWristY = relY;
+});
+
+wristAimPad.addEventListener('pointerleave', () => {
+  lastWristX = null;
+  lastWristY = null;
+});
+
+// 2. Full-Screen Blind Touchpad: Touch Locks Aimed Anchor -> Tap = Click, Slide = Swipe at Anchor
+phoneTouchpad.addEventListener('pointerdown', (e) => {
+  phoneTouchpad.setPointerCapture(e.pointerId);
+  isAnchorLocked = true;
+  isSwipingFromAnchor = false;
+  anchorNormX = filteredX;
+  anchorNormY = filteredY;
+  swipeTargetNormX = anchorNormX;
+  swipeTargetNormY = anchorNormY;
+
+  padDownX = e.clientX;
+  padDownY = e.clientY;
+  padDownTime = performance.now();
+
+  phoneTouchpad.classList.add('locked');
+  touchGuideText.innerHTML = `<strong>🔒 已锁定瞄准坐标</strong><br>(${Math.round(anchorNormX*1920)}, ${Math.round(anchorNormY*1080)})<br>立即抬手=点击 / 拖动=定点滑动`;
+});
+
+phoneTouchpad.addEventListener('pointermove', (e) => {
+  if (!isAnchorLocked) return;
+  const dxPx = e.clientX - padDownX;
+  const dyPx = e.clientY - padDownY;
+  const dist = Math.hypot(dxPx, dyPx);
+
+  if (dist > 14) {
+    isSwipingFromAnchor = true;
+    const normDx = (dxPx / phoneTouchpad.clientWidth) * 0.55;
+    const normDy = (dyPx / phoneTouchpad.clientHeight) * 0.55;
+    swipeTargetNormX = Math.min(0.98, Math.max(0.02, anchorNormX + normDx));
+    swipeTargetNormY = Math.min(0.96, Math.max(0.04, anchorNormY + normDy));
+
+    touchGuideText.innerHTML = `<strong>↔️ 正在所指坐标处滑动</strong><br>起点: (${Math.round(anchorNormX*1920)}, ${Math.round(anchorNormY*1080)})<br>矢量: (${Math.round(normDx*1920)}px, ${Math.round(normDy*1080)}px)`;
+    applyLiveTargetedSwipe(normDx, normDy, false);
+  }
+});
+
+phoneTouchpad.addEventListener('pointerup', (e) => {
+  if (!isAnchorLocked) return;
+  const elapsed = performance.now() - padDownTime;
+  const dxPx = e.clientX - padDownX;
+  const dyPx = e.clientY - padDownY;
+  const dist = Math.hypot(dxPx, dyPx);
+
+  if (!isSwipingFromAnchor && dist <= 14 && elapsed < 360) {
+    // Single Tap -> Click strictly at locked (anchorNormX, anchorNormY)
+    executeTapClickAtAnchor(anchorNormX, anchorNormY);
+  } else if (isSwipingFromAnchor) {
+    // Slide -> Commit swipe starting at locked (anchorNormX, anchorNormY)
+    const normDx = (dxPx / phoneTouchpad.clientWidth) * 0.55;
+    const normDy = (dyPx / phoneTouchpad.clientHeight) * 0.55;
+    applyLiveTargetedSwipe(normDx, normDy, true);
+    swipeArrows.push({
+      x1: anchorNormX * canvas.width,
+      y1: anchorNormY * canvas.height,
+      x2: swipeTargetNormX * canvas.width,
+      y2: swipeTargetNormY * canvas.height,
+      alpha: 1.0
+    });
+  }
+
+  isAnchorLocked = false;
+  isSwipingFromAnchor = false;
+  phoneTouchpad.classList.remove('locked');
+  touchGuideText.innerHTML = `<strong>全屏触控板</strong><br>① 单点 = 点击瞄准点<br>② 滑动 = 在瞄准点滑动`;
+});
+
+function executeTapClickAtAnchor(ax, ay) {
+  const px = ax * canvas.width;
+  const py = ay * canvas.height;
+  ripples.push({ x: px, y: py, p: 0 });
+
+  if (lastHoveredEl) {
+    const zone = lastHoveredEl.getAttribute('data-zone');
+    const title = lastHoveredEl.getAttribute('data-title') || '电视控件';
+    lastHoveredEl.classList.add('clicked');
+    setTimeout(() => lastHoveredEl && lastHoveredEl.classList.remove('clicked'), 240);
+
+    if (zone === 'player') {
+      videoPlaying = !videoPlaying;
+      playerStatusText.textContent = `${videoPlaying ? '▶ 正在播放' : '⏸ 已暂停'}：《星际穿越》 4K HDR (对准后单点已切换播放状态)`;
+      tvActionLog.textContent = `✅ 在坐标 (${Math.round(ax*1920)}, ${Math.round(ay*1080)}) 单点：切换【视频播放/暂停】`;
+    } else {
+      tvActionLog.textContent = `✅ 在坐标 (${Math.round(ax*1920)}, ${Math.round(ay*1080)}) 单点命中：【${title}】`;
+    }
+  } else {
+    tvActionLog.textContent = `在空白坐标 (${Math.round(ax*1920)}, ${Math.round(ay*1080)}) 执行单点点击`;
+  }
+}
+
+function applyLiveTargetedSwipe(normDx, normDy, isCommit) {
+  // Check which TV element sits under the locked anchor coordinate (anchorNormX, anchorNormY)
+  const zone = lastHoveredEl ? lastHoveredEl.getAttribute('data-zone') : 'poster';
+  const ax1080 = Math.round(anchorNormX * 1920);
+  const ay1080 = Math.round(anchorNormY * 1080);
+
+  if (zone === 'player' || anchorNormY > 0.72) {
+    // Aimed at Video Seekbar -> Sliding screen scrubs video progress directly from that coordinate!
+    const deltaPct = Math.round(normDx * 110);
+    const newPct = Math.min(100, Math.max(0, videoProgressPct + deltaPct));
+    seekbarFill.style.width = newPct + '%';
+    const totalSec = Math.round((newPct / 100) * 10140);
+    const hh = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+    const ss = String(totalSec % 60).padStart(2, '0');
+    playerTimeText.textContent = `${hh}:${mm}:${ss} / 02:49:00 (${newPct}%)`;
+    if (isCommit) videoProgressPct = newPct;
+    tvActionLog.textContent = `⏩ 在进度条坐标 (${ax1080}, ${ay1080}) 处定点滑动：视频进度调至 ${newPct}%`;
+  } else {
+    // Aimed at Poster Wall -> Sliding screen scrolls the poster wall horizontally/vertically at that coordinate!
+    const shiftPx = Math.round(normDx * 360);
+    const totalOffset = Math.max(-240, Math.min(240, carouselOffsetPx + shiftPx));
+    tvPosterGrid.style.transform = `translateX(${totalOffset}px)`;
+    document.getElementById('carouselOffsetLabel').textContent = `海报墙偏移: ${totalOffset} px`;
+    if (isCommit) carouselOffsetPx = totalOffset;
+    tvActionLog.textContent = `↔️ 在海报墙坐标 (${ax1080}, ${ay1080}) 处定点滑动：位移 ${shiftPx > 0 ? '+' : ''}${shiftPx} px`;
+  }
+}
+
+// 3. Calibration Controls
+document.getElementById('btnCalibrateCenter').onclick = () => {
+  cursorX = 0.5; cursorY = 0.5;
+  filteredX = 0.5; filteredY = 0.5;
+  driftOffsetX = 0; driftOffsetY = 0;
+  trail = [];
+  tvActionLog.textContent = '🎯 已执行【一键居中校准】：激光点与当前手腕朝向已对齐至电视中心 (960, 540)';
+};
+
+document.getElementById('btnInjectDrift').onclick = () => {
+  driftOffsetX = 0.18;
+  driftOffsetY = -0.14;
+  cursorX = Math.min(0.98, Math.max(0.02, cursorX + driftOffsetX));
+  cursorY = Math.min(0.96, Math.max(0.04, cursorY + driftOffsetY));
+  tvActionLog.textContent = '⚠️ 已模拟陀螺仪累积偏航漂移 (+345px, -150px)：试试把光标推到电视边框外，或点“一键居中校准”消除它！';
+};
+
+document.getElementById('btnSimulateTable').onclick = () => {
+  tvActionLog.textContent = '🛋️ 模拟手机平放茶几 2.5 秒：激光休眠隐藏... 再次拿起手机，已自动归零至电视正中心 (960, 540)！';
+  cursorX = 0.5; cursorY = 0.5;
+  filteredX = 0.5; filteredY = 0.5;
+  driftOffsetX = 0; driftOffsetY = 0;
+  trail = [];
+};
+
+document.getElementById('btnGyro').onclick = async () => {
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    try {
+      const perm = await DeviceOrientationEvent.requestPermission();
+      if (perm !== 'granted') return;
+    } catch (_) {}
+  }
+  let baseAlpha = null, baseBeta = null;
+  window.addEventListener('deviceorientation', (ev) => {
+    if (ev.alpha == null || ev.beta == null || isAnchorLocked) return;
+    if (baseAlpha === null) { baseAlpha = ev.alpha; baseBeta = ev.beta; }
+    let dYaw = -(ev.alpha - baseAlpha);
+    if (dYaw > 180) dYaw -= 360;
+    if (dYaw < -180) dYaw += 360;
+    const dPitch = -(ev.beta - baseBeta);
+    cursorX = Math.min(0.98, Math.max(0.02, 0.5 + dYaw / 36));
+    cursorY = Math.min(0.96, Math.max(0.04, 0.5 + dPitch / 22));
+  });
+  tvActionLog.textContent = '📱 已开启真机陀螺仪自由指向：转动手机对准目标，在下方触控板单点=点击，滑动=在所指位置滑动';
+};
+
+// Main 60Hz VSync Render Loop
+function animate(now) {
+  if (!isAnchorLocked) {
+    filteredX = filterX.filter(cursorX, now);
+    filteredY = filterY.filter(cursorY, now);
+  } else {
+    // Strictly freeze the laser anchor coordinate while thumb is touching the screen!
+    filteredX = anchorNormX;
+    filteredY = anchorNormY;
+  }
+
+  const tvRect = tvScreen.getBoundingClientRect();
+  const screenX = filteredX * canvas.width;
+  const screenY = filteredY * canvas.height;
+  magnetRect = null;
+  let foundHover = null;
+
+  const clickables = tvScreen.querySelectorAll('[data-clickable="true"]');
+  clickables.forEach((el) => {
+    const r = el.getBoundingClientRect();
+    const left = r.left - tvRect.left;
+    const top = r.top - tvRect.top;
+    const right = left + r.width;
+    const bottom = top + r.height;
+    if (screenX >= left - 18 && screenX <= right + 18 && screenY >= top - 18 && screenY <= bottom + 18) {
+      foundHover = el;
+      magnetRect = { left, top, width: r.width, height: r.height };
+    }
+  });
+
+  if (!isAnchorLocked && foundHover !== lastHoveredEl) {
+    if (lastHoveredEl) lastHoveredEl.classList.remove('hovered');
+    if (foundHover) foundHover.classList.add('hovered');
+    lastHoveredEl = foundHover;
+  }
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // 1. Magnetic highlight box
+  if (magnetRect) {
+    ctx.strokeStyle = isAnchorLocked ? 'rgba(56, 189, 248, 0.7)' : 'rgba(0, 245, 212, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(magnetRect.left - 4, magnetRect.top - 4, magnetRect.width + 8, magnetRect.height + 8);
+  }
+
+  // 2. Comet trail
+  const lx = filteredX * canvas.width;
+  const ly = filteredY * canvas.height;
+  trail.push({ x: lx, y: ly });
+  if (trail.length > 12) trail.shift();
+
+  for (let i = 1; i < trail.length; i++) {
+    const ratio = i / trail.length;
+    ctx.beginPath();
+    ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+    ctx.lineTo(trail[i].x, trail[i].y);
+    ctx.strokeStyle = `rgba(20, 184, 166, ${ratio * 0.6})`;
+    ctx.lineWidth = 2 + ratio * 7;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  // 3. Live Swipe-from-Anchor Vector Arrow on TV Screen
+  if (isAnchorLocked && isSwipingFromAnchor) {
+    const tx = swipeTargetNormX * canvas.width;
+    const ty = swipeTargetNormY * canvas.height;
+    ctx.beginPath();
+    ctx.moveTo(lx, ly);
+    ctx.lineTo(tx, ty);
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([6, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    ctx.arc(tx, ty, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#38BDF8';
+    ctx.fill();
+  }
+
+  // 4. Committed Swipe Trail Fade-out
+  for (let i = swipeArrows.length - 1; i >= 0; i--) {
+    const sa = swipeArrows[i];
+    sa.alpha -= 0.03;
+    if (sa.alpha <= 0) { swipeArrows.splice(i, 1); continue; }
+    ctx.beginPath();
+    ctx.moveTo(sa.x1, sa.y1);
+    ctx.lineTo(sa.x2, sa.y2);
+    ctx.strokeStyle = `rgba(56, 189, 248, ${sa.alpha})`;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+
+  // 5. Click ripples
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const rp = ripples[i];
+    rp.p += 0.06;
+    if (rp.p >= 1) { ripples.splice(i, 1); continue; }
+    ctx.beginPath();
+    ctx.arc(rp.x, rp.y, 10 + rp.p * 44, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(94, 234, 212, ${1 - rp.p})`;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  // 6. Laser Dot (Teal when free-pointing, Blue Ring when Anchor-Locked for Tap/Swipe)
+  ctx.save();
+  ctx.shadowColor = isAnchorLocked ? '#38BDF8' : '#00F5D4';
+  ctx.shadowBlur = 22;
+  ctx.beginPath();
+  ctx.arc(lx, ly, isAnchorLocked ? 11 : 9, 0, Math.PI * 2);
+  ctx.fillStyle = isAnchorLocked ? '#38BDF8' : '#00F5D4';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.restore();
+
+  telemetryBox.textContent =
+    `[状态] ${isAnchorLocked ? (isSwipingFromAnchor ? '↔️ 定点滑动中' : '🔒 触控锚点已锁定') : '👋 自由指向中'} | ` +
+    `瞄准坐标: (${Math.round(filteredX*1920)}, ${Math.round(filteredY*1080)}) | ` +
+    `累积偏角: (${Math.round(driftOffsetX*1920)}px, ${Math.round(driftOffsetY*1080)}px)`;
+
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>

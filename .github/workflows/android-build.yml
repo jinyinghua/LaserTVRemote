@@ -1,0 +1,76 @@
+name: Build LaserTVRemote APKs
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apks:
+    name: Build Mobile & TV Receiver APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle & Build Cache
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.6'
+
+      - name: Run Protocol-Core Unit Tests (12B UDP Codec, 1€ Filter & 80ms Click Freeze)
+        run: gradle :protocol-core:test --no-daemon
+
+      - name: Build Debug APKs (Mobile Transmitter & Android TV Receiver)
+        run: |
+          gradle :mobile-app:assembleDebug :tv-receiver:assembleDebug --no-daemon --stacktrace
+
+      - name: Collect & Rename Built APKs
+        run: |
+          mkdir -p dist-apks
+          cp mobile-app/build/outputs/apk/debug/mobile-app-debug.apk dist-apks/LaserTVRemote-Mobile-Transmitter-debug.apk
+          cp tv-receiver/build/outputs/apk/debug/tv-receiver-debug.apk dist-apks/LaserTVRemote-TV-Receiver-debug.apk
+          ls -lh dist-apks/
+
+      - name: Upload Mobile Transmitter APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaserTVRemote-Mobile-Transmitter-APK
+          path: dist-apks/LaserTVRemote-Mobile-Transmitter-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Android TV Receiver APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaserTVRemote-TV-Receiver-APK
+          path: dist-apks/LaserTVRemote-TV-Receiver-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Combined Release Bundle (APKs + Web Simulator + Bridge Script)
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaserTVRemote-All-In-One-Bundle
+          path: |
+            dist-apks/*.apk
+            web-simulator/index.html
+            tools/udp_tv_debug_bridge.py
+
+      - name: Create GitHub Release on Version Tag (v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-apks/*.apk
+          generate_release_notes: true
