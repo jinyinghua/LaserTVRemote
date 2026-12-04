@@ -25,21 +25,18 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.io.PrintWriter
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.ServerSocket
-import kotlin.math.hypot
 
 /**
- * Core Android TV Receiver Service:
- * 1. Hosts the non-focusable `TYPE_ACCESSIBILITY_OVERLAY` Laser Pointer Canvas across all TV apps.
- * 2. Listens on UDP Port 41234 for 100Hz 12-byte binary coordinate packets.
- * 3. Listens on TCP Port 41235 for clicks, swipes, scroll wheels, and remote keyboard text commits.
- * 4. Injects cross-app taps and smooth swipe curves via `dispatchGesture()`.
- * 5. Performs real-time AccessibilityNodeInfo hit-testing within a 42px magnetic radius of the laser dot
- *    and sends reverse `HapticHoverPulse` packets back to the smartphone when crossing clickable TV cards.
+ * Core Android TV Receiver Service (Compatible down to Android 5.1.1 / API 22):
+ * - Android 7.0+ (API 24+): Uses `dispatchGesture()` for pixel-exact cross-app tap & swipe.
+ * - Android 5.1.1 (API 22-23): Uses `su input tap/swipe` (if rooted) + AccessibilityNodeInfo
+ *   `ACTION_CLICK` / `ACTION_SCROLL_FORWARD` / `ACTION_SCROLL_BACKWARD` node traversal!
  */
 class LaserAccessibilityService : AccessibilityService() {
 
@@ -56,6 +53,10 @@ class LaserAccessibilityService : AccessibilityService() {
     private var lastHoveredNodeBounds: Rect? = null
     private var lastHoverCheckMs: Long = 0L
 
+    private val hasSuBinary: Boolean by lazy {
+        listOf("/system/bin/su", "/system/xbin/su", "/sbin/su").any { File(it).exists() }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         setupLaserOverlayWindow()
@@ -68,7 +69,8 @@ class LaserAccessibilityService : AccessibilityService() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         overlayView = LaserOverlayView(this)
 
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        // TYPE_ACCESSIBILITY_OVERLAY is available starting Android 5.1 (API 22)
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         } else {
             @Suppress("DEPRECATION")
@@ -112,7 +114,6 @@ class LaserAccessibilityService : AccessibilityService() {
                         continue
                     }
 
-                    // Drop out-of-order UDP packets immediately
                     if (!LaserPacketCodec.isSequenceNewer(frame.sequenceNumber, lastSequence)) {
                         continue
                     }
@@ -126,7 +127,6 @@ class LaserAccessibilityService : AccessibilityService() {
                         overlay.applyRelativeDelta(frame.x, frame.y)
                     }
 
-                    // Throttle Accessibility Tree magnetic hit-test to 25Hz (every 40ms)
                     val now = SystemClock.uptimeMillis()
                     if (frame.isClutchActive && now - lastHoverCheckMs >= 40L) {
                         lastHoverCheckMs = now
@@ -169,7 +169,7 @@ class LaserAccessibilityService : AccessibilityService() {
         when (msg) {
             is ReliableControlMessage.Click -> {
                 overlayView?.post { overlayView?.triggerClickRipple(msg.x, msg.y) }
-                injectTapGesture(msg.x, msg.y, durationMs = if (msg.isLongPress) 600L else 45L)
+                injectTapGesture(msg.x, msg.y, isLongPress = msg.isLongPress)
             }
             is ReliableControlMessage.Swipe -> {
                 injectSwipeGesture(msg.startX, msg.startY, msg.endX, msg.endY, msg.durationMs)
@@ -195,32 +195,74 @@ class LaserAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun injectTapGesture(x: Float, y: Float, durationMs: Long) {
-        val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
+    private fun injectTapGesture(x: Float, y: Float, isLongPress: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val path = Path().apply { moveTo(x, y) }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, if (isLongPress) 600L else 45L)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            dispatchGesture(gesture, null, null)
+            return
+        }
+
+        // Android 5.1.1 (API 22) Fallback:
+        // 1) If TV has root (`su`), inject kernel-level `input tap`
+        if (hasSuBinary) {
+            try {
+                Runtime.getRuntime().exec(arrayOf("su", "-c", "input tap ${x.toInt()} ${y.toInt()}"))
+                return
+            } catch (_: Exception) {}
+        }
+
+        // 2) Otherwise, find the AccessibilityNodeInfo under (x, y) and trigger ACTION_CLICK / ACTION_LONG_CLICK
+        val root = rootInActiveWindow ?: return
+        val targetNode = findTargetNodeAt(root, x.toInt(), y.toInt(), magnetRadiusPx = 38, requireScrollable = false)
+        if (targetNode != null) {
+            val action = if (isLongPress) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+            targetNode.performAction(action)
+        }
     }
 
     private fun injectSwipeGesture(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
-        val path = Path().apply {
-            moveTo(x1, y1)
-            lineTo(x2, y2)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val path = Path().apply {
+                moveTo(x1, y1)
+                lineTo(x2, y2)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(50L, 1000L))
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            dispatchGesture(gesture, null, null)
+            return
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(50L, 1000L))
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
+
+        // Android 5.1.1 (API 22) Fallback:
+        if (hasSuBinary) {
+            try {
+                Runtime.getRuntime().exec(
+                    arrayOf("su", "-c", "input swipe ${x1.toInt()} ${y1.toInt()} ${x2.toInt()} ${y2.toInt()} ${durationMs.coerceIn(80L, 800L)}")
+                )
+                return
+            } catch (_: Exception) {}
+        }
+
+        // AccessibilityNodeInfo scroll action fallback
+        val root = rootInActiveWindow ?: return
+        val scrollableNode = findTargetNodeAt(root, x1.toInt(), y1.toInt(), magnetRadiusPx = 60, requireScrollable = true)
+        if (scrollableNode != null) {
+            val dx = x2 - x1
+            val dy = y2 - y1
+            // Swiping finger UP/LEFT scrolls content FORWARD; swiping DOWN/RIGHT scrolls BACKWARD
+            val isForward = if (kotlin.math.abs(dy) >= kotlin.math.abs(dx)) dy < 0 else dx < 0
+            val action = if (isForward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            scrollableNode.performAction(action)
+        }
     }
 
-    /**
-     * Traverses the active Android TV window hierarchy to detect if the laser dot is within 40px
-     * of a clickable/focusable TV UI card or button. When entering a new button, sends a HapticHoverPulse
-     * back to the smartphone to trigger its linear resonant actuator (LRA) and highlights the target on TV.
-     */
     private fun checkMagneticHoverTarget(x: Float, y: Float) {
         val root = rootInActiveWindow ?: return
-        val matchedRect = findClickableNodeNear(root, x.toInt(), y.toInt(), magnetRadiusPx = 38)
-        if (matchedRect != null) {
+        val matchedNode = findTargetNodeAt(root, x.toInt(), y.toInt(), magnetRadiusPx = 38, requireScrollable = false)
+        if (matchedNode != null) {
+            val matchedRect = Rect()
+            matchedNode.getBoundsInScreen(matchedRect)
             if (matchedRect != lastHoveredNodeBounds) {
                 lastHoveredNodeBounds = matchedRect
                 overlayView?.setMagneticFocusBounds(
@@ -244,7 +286,13 @@ class LaserAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun findClickableNodeNear(node: AccessibilityNodeInfo, x: Int, y: Int, magnetRadiusPx: Int): Rect? {
+    private fun findTargetNodeAt(
+        node: AccessibilityNodeInfo,
+        x: Int,
+        y: Int,
+        magnetRadiusPx: Int,
+        requireScrollable: Boolean
+    ): AccessibilityNodeInfo? {
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
         val expanded = Rect(
@@ -257,12 +305,13 @@ class LaserAccessibilityService : AccessibilityService() {
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val childMatch = findClickableNodeNear(child, x, y, magnetRadiusPx)
+            val childMatch = findTargetNodeAt(child, x, y, magnetRadiusPx, requireScrollable)
             if (childMatch != null) return childMatch
         }
 
-        return if ((node.isClickable || node.isFocusable) && bounds.width() in 24..900 && bounds.height() in 24..650) {
-            bounds
+        val matchesType = if (requireScrollable) node.isScrollable else (node.isClickable || node.isFocusable)
+        return if (matchesType && bounds.width() in 24..1850 && bounds.height() in 24..1020) {
+            node
         } else {
             null
         }
@@ -281,9 +330,14 @@ class LaserAccessibilityService : AccessibilityService() {
         if (event?.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
             val src = event.source ?: return
             if (src.isEditable) {
+                val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    src.hintText?.toString() ?: "输入搜索内容"
+                } else {
+                    "输入搜索内容"
+                }
                 val notify = ReliableControlMessage.ImeFocusChanged(
                     focused = true,
-                    hintText = src.hintText?.toString() ?: "输入搜索内容",
+                    hintText = hint,
                     existingText = src.text?.toString() ?: ""
                 )
                 serviceScope.launch(Dispatchers.IO) {
