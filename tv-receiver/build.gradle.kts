@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.laserremote.tv"
-        minSdk = 22 // Compatible with Android 5.1.1 (Lollipop MR1) & arm64-v8a
+        minSdk = 22 // Compatible with Coocaa Android 5.1.1 (Lollipop MR1) & arm64-v8a
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"

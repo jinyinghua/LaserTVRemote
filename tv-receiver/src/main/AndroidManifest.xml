@@ -25,7 +25,13 @@
             </intent-filter>
         </activity>
 
-        <!-- Accessibility Service for Global Laser Overlay & Cross-App Gesture Injection -->
+        <!-- Standalone Background Overlay Service (Works on Android 5.1.1 via TYPE_TOAST even when Accessibility UI is stripped by Coocaa!) -->
+        <service
+            android:name=".service.StandaloneLaserReceiverService"
+            android:enabled="true"
+            android:exported="true" />
+
+        <!-- Accessibility Service (Can also be enabled via ADB or Hidden Native Settings) -->
         <service
             android:name=".service.LaserAccessibilityService"
             android:exported="true"
