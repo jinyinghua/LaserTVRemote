@@ -121,7 +121,6 @@ class MainActivity : AppCompatActivity(), LaserTouchpadView.Listener {
         )
         networkClient.startAutoDiscovery()
 
-        // Continuous Free-Space Pointing: streams 100Hz coordinates whenever phone is awake in hand
         imuEngine = ImuAirMouseEngine(this) { dx, dy, _, _, isAwake, seq ->
             if (useBleHidMode) {
                 if (isAwake && !imuEngine.isTouchAnchorLocked) {
@@ -193,7 +192,6 @@ class MainActivity : AppCompatActivity(), LaserTouchpadView.Listener {
             val wheelSteps = ((targetY - anchorY) / 36f).toInt()
             bleHidController.sendMouseReport(0f, 0f, wheel = wheelSteps)
         } else {
-            // Executes a swipe gesture on the TV starting strictly at the aimed coordinate (anchorX, anchorY)!
             networkClient.sendReliableCommand(
                 ReliableControlMessage.Swipe(
                     startX = anchorX,

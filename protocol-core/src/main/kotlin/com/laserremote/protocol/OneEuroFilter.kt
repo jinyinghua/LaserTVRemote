@@ -5,6 +5,7 @@ import kotlin.math.abs
 
 /**
  * 1€ Filter (One Euro Filter) for high-precision, low-latency spatial pointer stabilization.
+ * Reference: Casiez, G., Roussel, N., & Vogel, D. (CHI 2012).
  */
 class OneEuroFilter(
     private var minCutoff: Double = 1.15,
@@ -38,7 +39,7 @@ class OneEuroFilter(
         lastTimestampNs = timestampNs
         val rateHz = (1.0 / dtSeconds).coerceIn(10.0, 500.0)
 
-        val prevX = if (xFilter.isInitialized) xFilter.lastRawValue else value
+        val prevX = if (xFilter.isInitialized) xFilter.lastFilteredValue else value
         val dx = (value - prevX) * rateHz
         val edx = dxFilter.filter(dx, alpha(rateHz, dCutoff))
 

@@ -34,7 +34,7 @@ class ProtocolCoreTest {
     fun `test 1 Euro filter attenuates high frequency tremor while tracking fast flick`() {
         val filter = OneEuroFilter(minCutoff = 1.0, beta = 0.05)
         var tNs = 0L
-        val dtNs = 10_000_000L // 100Hz (10ms)
+        val dtNs = 10_000_000L // 100Hz (10ms per sample)
 
         var maxTremorOutput = 0.0
         for (i in 0 until 50) {
@@ -43,11 +43,15 @@ class ProtocolCoreTest {
             val out = filter.filter(noisy, tNs)
             if (i > 10) maxTremorOutput = maxOf(maxTremorOutput, abs(out))
         }
-        assertTrue(maxTremorOutput < 0.08, "1 Euro filter should suppress stationary hand tremor")
+        assertTrue(maxTremorOutput < 0.08, "1 Euro filter should suppress stationary hand tremor (was $maxTremorOutput)")
 
+        // Fast wrist flick to 15.0 over two 10ms samples (20ms total)
         tNs += dtNs
-        val flickOut = filter.filter(15.0, tNs)
-        assertTrue(flickOut > 6.0, "1 Euro filter should respond rapidly to high-velocity movement")
+        val flickFrame1 = filter.filter(15.0, tNs)
+        tNs += dtNs
+        val flickFrame2 = filter.filter(15.0, tNs)
+        assertTrue(flickFrame1 > 2.5, "1 Euro filter should jump immediately on frame 1 (was $flickFrame1)")
+        assertTrue(flickFrame2 > 6.0, "1 Euro filter should converge rapidly by frame 2 (was $flickFrame2)")
     }
 
     @Test

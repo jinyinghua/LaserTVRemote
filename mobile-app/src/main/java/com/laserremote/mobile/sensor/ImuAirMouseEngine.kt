@@ -8,28 +8,10 @@ import android.hardware.SensorManager
 import android.os.SystemClock
 import com.laserremote.protocol.ClickFreezeBuffer
 import com.laserremote.protocol.LaserMotionProcessor
-import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
  * 100Hz Free-Space Point-and-Touch Spatial Engine ("Aim with Wrist, Act with Thumb").
- *
- * Interaction Architecture:
- * 1. Continuous Free-Space Pointing: As soon as the phone is lifted/held in hand, the laser dot tracks
- *    wrist yaw/pitch continuously—no need to hold the screen just to move the cursor.
- * 2. Touch-Down Anchor Lock (`lockAnchorOnTouchDown`): The moment the thumb touches the glass (`ACTION_DOWN`),
- *    we snap and lock the anchor coordinate `(anchorX, anchorY)` using the 80ms lookback buffer
- *    (`ClickFreezeBuffer`) so that neither the thumb-press impact nor subsequent thumb sliding on the screen
- *    causes the target coordinate to drift.
- *    - Single Tap (`ACTION_UP` with minimal displacement): Clicks directly at `(anchorX, anchorY)`.
- *    - Thumb Slide (`ACTION_MOVE` -> `ACTION_UP`): Performs a directional touch swipe on the TV starting
- *      strictly at the aimed `(anchorX, anchorY)`!
- * 3. Triple Zero-Effort Calibration:
- *    - Mechanism A (Edge-Push Auto-Clamping): Pushing the laser against the TV's physical boundary (0..1920, 0..1080)
- *      naturally clamps and absorbs accumulated angular offset—just push past the edge and pull back.
- *    - Mechanism B (Rest-on-Table Auto-Sleep & Pick-up Centering): When angular rate < 0.015 rad/s and pitch is flat
- *      for 2.5s, the beam sleeps; picking the phone back up smoothly re-anchors the beam to (960, 540).
- *    - Mechanism C (One-Key / Shake Instant Recenter): Double-tap the bottom bar or flick-shake to snap to center.
  */
 class ImuAirMouseEngine(
     context: Context,
@@ -51,17 +33,14 @@ class ImuAirMouseEngine(
 
     private var isRunning = false
 
-    // True when thumb is touching the screen (freezes gyro cursor movement so swipe/tap acts on locked anchor)
     var isTouchAnchorLocked: Boolean = false
         private set
 
-    // The locked TV coordinate where the user aimed right before touching the screen
     var lockedAnchorX: Float = 960f
         private set
     var lockedAnchorY: Float = 540f
         private set
 
-    // Live virtual 1920x1080 cursor position on the TV
     var virtualCursorX: Float = 960f
         private set
     var virtualCursorY: Float = 540f
@@ -86,7 +65,7 @@ class ImuAirMouseEngine(
         lastActiveMotionMs = SystemClock.uptimeMillis()
         motionProcessor.reset()
         gyroSensor?.let {
-            sensorManager.registerListener(this, it, 10_000) // 100Hz
+            sensorManager.registerListener(this, it, 10_000)
         }
         gameRotSensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
@@ -99,11 +78,6 @@ class ImuAirMouseEngine(
         sensorManager.unregisterListener(this)
     }
 
-    /**
-     * Called on `MotionEvent.ACTION_DOWN`:
-     * Locks the cursor at the stable coordinate from 80ms ago (before thumb contact shook the phone)
-     * so subsequent tap or thumb-slide executes accurately at the aimed point.
-     */
     fun lockAnchorOnTouchDown(): Pair<Float, Float> {
         val nowMs = SystemClock.uptimeMillis()
         val stable = freezeBuffer.getFrozenCoordinate(nowMs)
@@ -119,19 +93,12 @@ class ImuAirMouseEngine(
         return Pair(lockedAnchorX, lockedAnchorY)
     }
 
-    /**
-     * Called on `MotionEvent.ACTION_UP` or `ACTION_CANCEL`:
-     * Releases the anchor lock so free-space wrist pointing resumes smoothly.
-     */
     fun unlockAnchorOnTouchUp() {
         isTouchAnchorLocked = false
         lastGyroTimestampNs = 0L
         motionProcessor.reset()
     }
 
-    /**
-     * Instant calibration: Snaps virtual cursor to TV center (960, 540) and clears drift history.
-     */
     fun recenterNow() {
         virtualCursorX = 960f
         virtualCursorY = 540f
@@ -172,9 +139,6 @@ class ImuAirMouseEngine(
                 val omegaMag = hypot(rawPitch.toDouble(), rawYaw.toDouble()).toFloat()
                 val nowMs = SystemClock.uptimeMillis()
 
-                // Auto-Sleep & Pick-up Auto-Recenter Calibration:
-                // If stationary (< 0.015 rad/s) for > 2800ms, sleep the laser beam.
-                // When picked back up (omegaMag > 0.12 rad/s from sleep), automatically recenter to (960, 540)!
                 if (omegaMag > 0.025f) {
                     if (!isBeamAwake && omegaMag > 0.12f) {
                         recenterNow()
@@ -187,15 +151,12 @@ class ImuAirMouseEngine(
 
                 if (!isBeamAwake) return
 
-                // While thumb is touching glass (tapping or sliding at the aimed coordinate),
-                // keep the laser anchored at (lockedAnchorX, lockedAnchorY) so phone tilt during thumb slide doesn't shift the origin!
                 if (isTouchAnchorLocked) {
                     sequenceCounter = (sequenceCounter + 1) and 0xFFFF
                     onDeltaReady(0f, 0f, lockedAnchorX, lockedAnchorY, true, sequenceCounter)
                     return
                 }
 
-                // De-rotate by Roll angle so tilted sofa posture still maps wrist left/right to TV horizontal
                 val cosR = kotlin.math.cos(currentRollRad.toDouble()).toFloat()
                 val sinR = kotlin.math.sin(currentRollRad.toDouble()).toFloat()
                 val worldYaw = rawYaw * cosR - rawPitch * sinR
@@ -209,8 +170,6 @@ class ImuAirMouseEngine(
                     dampingFactor = 1.0f
                 )
 
-                // Edge-Push Calibration: clamping to [0..1920] and [0..1080] naturally absorbs any gyro offset
-                // when the user sweeps the pointer into the TV screen bezel.
                 virtualCursorX = (virtualCursorX + dx).coerceIn(0f, 1920f)
                 virtualCursorY = (virtualCursorY + dy).coerceIn(0f, 1080f)
 
