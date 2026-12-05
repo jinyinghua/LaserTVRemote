@@ -31,6 +31,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.ServerSocket
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * Unified Singleton Engine shared between [StandaloneLaserReceiverService] and [LaserAccessibilityService].
